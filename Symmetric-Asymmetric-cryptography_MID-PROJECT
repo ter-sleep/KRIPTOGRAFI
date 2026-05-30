@@ -1,0 +1,183 @@
+"""
+Mid Project Kriptografi
+Perbandingan Symmetric (AES/Fernet) vs Asymmetric (RSA) Cryptography
+"""
+
+import time
+import os
+import sys
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.backends import default_backend
+
+# ─────────────────────────────────────────────
+# BAGIAN 1: AES-256 (Symmetric)
+# ─────────────────────────────────────────────
+
+def aes_encrypt(plaintext: bytes, key: bytes, iv: bytes) -> bytes:
+    cipher = Cipher(algorithms.AES(key), modes.CBC(iv), backend=default_backend())
+    encryptor = cipher.encryptor()
+    # Padding manual ke kelipatan 16
+    pad_len = 16 - (len(plaintext) % 16)
+    plaintext_padded = plaintext + bytes([pad_len] * pad_len)
+    return encryptor.update(plaintext_padded) + encryptor.finalize()
+
+def aes_decrypt(ciphertext: bytes, key: bytes, iv: bytes) -> bytes:
+    cipher = Cipher(algorithms.AES(key), modes.CBC(iv), backend=default_backend())
+    decryptor = cipher.decryptor()
+    padded = decryptor.update(ciphertext) + decryptor.finalize()
+    pad_len = padded[-1]
+    return padded[:-pad_len]
+
+# ─────────────────────────────────────────────
+# BAGIAN 2: Fernet (Symmetric, AES-128-CBC + HMAC)
+# ─────────────────────────────────────────────
+
+def fernet_encrypt(plaintext: bytes, key: bytes) -> bytes:
+    f = Fernet(key)
+    return f.encrypt(plaintext)
+
+def fernet_decrypt(token: bytes, key: bytes) -> bytes:
+    f = Fernet(key)
+    return f.decrypt(token)
+
+# ─────────────────────────────────────────────
+# BAGIAN 3: RSA-2048 (Asymmetric)
+# ─────────────────────────────────────────────
+
+def generate_rsa_keys():
+    private_key = rsa.generate_private_key(
+        public_exponent=65537,
+        key_size=2048,
+        backend=default_backend()
+    )
+    public_key = private_key.public_key()
+    return private_key, public_key
+
+def rsa_encrypt(plaintext: bytes, public_key) -> bytes:
+    return public_key.encrypt(
+        plaintext,
+        padding.OAEP(
+            mgf=padding.MGF1(algorithm=hashes.SHA256()),
+            algorithm=hashes.SHA256(),
+            label=None
+        )
+    )
+
+def rsa_decrypt(ciphertext: bytes, private_key) -> bytes:
+    return private_key.decrypt(
+        ciphertext,
+        padding.OAEP(
+            mgf=padding.MGF1(algorithm=hashes.SHA256()),
+            algorithm=hashes.SHA256(),
+            label=None
+        )
+    )
+
+# ─────────────────────────────────────────────
+# BENCHMARK & DISPLAY
+# ─────────────────────────────────────────────
+
+def benchmark(label, encrypt_fn, decrypt_fn, plaintext):
+    RUNS = 50
+
+    # Enkripsi
+    start = time.perf_counter()
+    for _ in range(RUNS):
+        ct = encrypt_fn(plaintext)
+    enc_time = (time.perf_counter() - start) / RUNS * 1000  # ms
+
+    # Dekripsi
+    start = time.perf_counter()
+    for _ in range(RUNS):
+        pt = decrypt_fn(ct)
+    dec_time = (time.perf_counter() - start) / RUNS * 1000  # ms
+
+    # Verifikasi
+    verified = pt.strip() == plaintext.strip() if isinstance(pt, bytes) else False
+
+    return {
+        "label": label,
+        "plaintext_size": len(plaintext),
+        "ciphertext_size": len(ct),
+        "enc_time_ms": round(enc_time, 4),
+        "dec_time_ms": round(dec_time, 4),
+        "total_ms": round(enc_time + dec_time, 4),
+        "ciphertext_preview": ct[:32].hex() + "...",
+        "verified": verified
+    }
+
+def print_separator(char="─", width=70):
+    print(char * width)
+
+def print_results(results):
+    print("\n")
+    print_separator("═")
+    print("  HASIL PENGUJIAN KRIPTOGRAFI".center(70))
+    print_separator("═")
+
+    for r in results:
+        print(f"\n  📌 {r['label']}")
+        print_separator()
+        print(f"  Plaintext size     : {r['plaintext_size']} bytes")
+        print(f"  Ciphertext size    : {r['ciphertext_size']} bytes")
+        print(f"  Rasio ekspansi     : {r['ciphertext_size'] / r['plaintext_size']:.2f}x")
+        print(f"  Waktu enkripsi     : {r['enc_time_ms']} ms")
+        print(f"  Waktu dekripsi     : {r['dec_time_ms']} ms")
+        print(f"  Total waktu        : {r['total_ms']} ms")
+        print(f"  Ciphertext (32B)   : {r['ciphertext_preview']}")
+        print(f"  Dekripsi berhasil  : {'✅ Ya' if r['verified'] else '❌ Tidak'}")
+
+# ─────────────────────────────────────────────
+# MAIN
+# ─────────────────────────────────────────────
+
+def main():
+    plaintext = input("  Masukkan plaintext: ").encode()
+
+    print_separator("═")
+    print("  SETUP KUNCI & INISIALISASI".center(70))
+    print_separator("═")
+
+    # AES
+    aes_key = os.urandom(32)   # 256-bit
+    aes_iv  = os.urandom(16)   # 128-bit IV
+    print(f"  AES Key (hex)  : {aes_key.hex()[:32]}...")
+    print(f"  AES IV  (hex)  : {aes_iv.hex()}")
+
+    # Fernet
+    fernet_key = Fernet.generate_key()
+    print(f"  Fernet Key     : {fernet_key[:32].decode()}...")
+
+    # RSA
+    print("  RSA: Generating 2048-bit key pair...", end=" ", flush=True)
+    t0 = time.perf_counter()
+    rsa_priv, rsa_pub = generate_rsa_keys()
+    print(f"selesai ({(time.perf_counter()-t0)*1000:.1f} ms)")
+
+    print(f"\n  Plaintext      : {plaintext.decode()}")
+    print(f"  Plaintext size : {len(plaintext)} bytes")
+
+    # Jalankan benchmark
+    results = [
+        benchmark("AES-256-CBC",
+                  lambda p: aes_encrypt(p, aes_key, aes_iv),
+                  lambda c: aes_decrypt(c, aes_key, aes_iv),
+                  plaintext),
+        benchmark("Fernet (AES-128-CBC + HMAC)",
+                  lambda p: fernet_encrypt(p, fernet_key),
+                  lambda c: fernet_decrypt(c, fernet_key),
+                  plaintext),
+        benchmark("RSA-2048-OAEP",
+                  lambda p: rsa_encrypt(p, rsa_pub),
+                  lambda c: rsa_decrypt(c, rsa_priv),
+                  plaintext),
+    ]
+
+    print_results(results)
+
+
+if __name__ == "__main__":
+    main()
